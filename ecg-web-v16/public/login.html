@@ -1,0 +1,17 @@
+<!doctype html><html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Connexion Holter</title><style>body{min-height:100vh;background:linear-gradient(135deg,#e0f2fe,#f8fafc)!important}main{box-shadow:0 12px 40px #17304718;border:1px solid #dbeafe}h1{color:#164e63}button{border:0!important;font-weight:600}button:focus-visible,input:focus-visible{outline:3px solid #38bdf8}body{font:16px system-ui;background:#edf3f7;color:#173047;margin:0;padding:24px}main{max-width:760px;margin:40px auto;background:white;padding:28px;border-radius:16px}input,button{font:inherit;padding:12px;border:1px solid #aab9c5;border-radius:8px}input{display:block;width:90%;margin:8px 0 18px}button{background:#087e86;color:white;cursor:pointer}table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:10px;border-bottom:1px solid #ddd}#bpm{font-size:64px;color:#087e86}svg{width:100%;height:180px}body{background:#edf1f4!important;display:grid;place-items:center;box-sizing:border-box;font-family:Arial,sans-serif}main{width:min(100%,400px);box-sizing:border-box;margin:0;border-radius:6px;padding:36px;box-shadow:0 4px 18px #17304712}input{width:100%;box-sizing:border-box;border-radius:4px}button{background:#18354a;border-radius:4px}h1{font-size:26px}main>p:empty{display:none}
+@media (prefers-reduced-motion: no-preference) {
+ button { transition: background-color .16s ease, border-color .16s ease, box-shadow .16s ease, transform .12s ease; }
+ button:active { transform: translateY(1px); }
+ button:hover:not(.active) { box-shadow: inset 0 0 0 1px #146b8340; }
+ .metric { transition: border-color .18s ease, background-color .18s ease; }
+ .metric:hover { border-color:#b8d0d9; background-color:#f6fafb; }
+ @keyframes holter-in { from { opacity:0; transform:translateY(16px); } to { opacity:1; transform:translateY(0); } }
+}
+@media (prefers-reduced-motion:no-preference){main{animation:holter-in .65s cubic-bezier(.2,.7,.2,1)}}
+
+@media(prefers-reduced-motion:no-preference){
+  button {transition:transform .2s ease, box-shadow .2s ease,background-color .2s ease;}
+  button:hover{background:#146b83;transform:translateY(-2px);box-shadow:0 5px 14px #18354a25}
+  button:active{transform:translateY(1px)}
+}
+</style><main style="max-width:400px"><p style="color:#087e86;font-weight:700"></p><h1>HOLTER ECG IoT</h1><p>Connexion à votre espace</p><p id="error" role="alert"></p><form method="post" action="/login"><label>Identifiant<input name="username" required autocomplete="username"></label><label>Mot de passe<input name="password" type="password" required autocomplete="current-password"></label><button style="width:100%">Se connecter</button></form></main><script>if(location.search)document.getElementById('error').textContent='Connexion refusée.';</script></html>

@@ -1,0 +1,126 @@
+'use strict';
+// Tests isolés : aucune ouverture de ecg.db, aucune connexion TTN/Gmail.
+const assert=require('node:assert/strict');
+const crypto=require('node:crypto');
+let db;
+try{const Database=require('better-sqlite3');db=new Database(':memory:');}
+catch{const {DatabaseSync}=require('node:sqlite');db=new DatabaseSync(':memory:');db.transaction=fn=>(...args)=>{db.exec('BEGIN');try{const r=fn(...args);db.exec('COMMIT');return r;}catch(e){db.exec('ROLLBACK');throw e;}};}
+const {initRoles,roleQuery}=require('./roles-v16');
+const {createNotifier}=require('./notifications-v16');
+db.exec(`PRAGMA foreign_keys=ON;
+CREATE TABLE utilisateurs(id INTEGER PRIMARY KEY, nom TEXT, username TEXT UNIQUE, password_hash TEXT, role TEXT CHECK(role IN ('admin','patient')), email TEXT, device_id TEXT);
+CREATE TABLE patients(id INTEGER PRIMARY KEY,code TEXT UNIQUE,nom TEXT,prenom TEXT,utilisateur_id INTEGER UNIQUE REFERENCES utilisateurs(id));
+CREATE TABLE medecins(id INTEGER PRIMARY KEY,utilisateur_id INTEGER UNIQUE REFERENCES utilisateurs(id));
+CREATE TABLE medecin_patient(medecin_id INTEGER REFERENCES medecins(id),patient_id INTEGER REFERENCES patients(id),PRIMARY KEY(medecin_id,patient_id));
+CREATE TABLE equipements(id INTEGER PRIMARY KEY,device_id TEXT UNIQUE,patient_id INTEGER REFERENCES patients(id),source TEXT CHECK(source IN ('prototype','fictif')));
+CREATE TABLE configuration(patient_id INTEGER PRIMARY KEY REFERENCES patients(id),seuil_bas INTEGER DEFAULT 60,seuil_haut INTEGER DEFAULT 90,transmission_secondes INTEGER DEFAULT 120);
+CREATE TABLE mesures(id INTEGER PRIMARY KEY,patient_id INTEGER,equipement_id INTEGER,bpm INTEGER,etat INTEGER,date TEXT,provenance TEXT);
+CREATE TABLE alertes(id INTEGER PRIMARY KEY,patient_id INTEGER,mesure_id INTEGER UNIQUE,etat INTEGER,date TEXT);
+CREATE TABLE notifications(id INTEGER PRIMARY KEY,mesure_id INTEGER UNIQUE,device_id TEXT,etat INTEGER,date TEXT,statut TEXT,message_id TEXT,patient_id INTEGER,alerte_id INTEGER);
+INSERT INTO utilisateurs VALUES (1,'Médecin','admin','hash','admin',NULL,NULL),(2,'Patient','patient001','hash','patient',NULL,'device-1'),(3,'Technique','administrateur','hash','admin',NULL,NULL);
+INSERT INTO patients VALUES (1,'PAT-001','Martin','Claire',2),(2,'PAT-002','Bernard','Paul',NULL),(3,'PAT-003','Dubois','Test',NULL);
+INSERT INTO medecins VALUES (1,1);
+INSERT INTO medecin_patient VALUES (1,1),(1,2),(1,3);
+INSERT INTO equipements VALUES (1,'device-1',1,'prototype'),(2,'holter-002',2,'fictif');
+INSERT INTO configuration(patient_id) VALUES(1),(2),(3);`);
+initRoles(db);initRoles(db);db.exec('INSERT INTO administrateurs_techniques VALUES(3)');
+const role=roleQuery(db);
+assert.equal(role.get(1).role,'admin');assert.equal(role.get(2).role,'patient');assert.equal(role.get(3).role,'administrateur');
+const routes=new Map(),app={get:(p,...h)=>routes.set('GET '+p,h),post:(p,...h)=>routes.set('POST '+p,h)};
+require('./administration-v16')({app,db,bcrypt:{hashSync:()=>'<hash test>'},crypto,user:req=>role.get(req.uid),deny:res=>res.status(403).json({}),page:(res,f)=>res.json(f)});
+function call(method,route,uid,body={},origin='http://localhost:3000'){
+ const req={uid,body,get:key=>key==='origin'?origin: 'localhost:3000'};
+ const result={status:200,data:null};const res={status(n){result.status=n;return this;},json(v){result.data=v;return this;},redirect(v){result.status=302;result.data=v;return this;}};
+ const handlers=routes.get(method+' '+route);let i=0;const next=()=>handlers[i++](req,res,next);next();return result;
+}
+const ov='/api/administration/overview';
+assert.equal(call('GET',ov,1).status,403);assert.equal(call('GET',ov,2).status,403);assert.equal(call('GET',ov,999).status,403);
+assert.equal(call('GET',ov,3).data.patients.length,3);assert.equal(call('GET',ov,3).data.medecins.length,1);assert(!JSON.stringify(call('GET',ov,3).data).includes('password_hash'));
+assert.equal(call('POST','/api/administration/patients',3,{code:'PAT-004',nom:'Test',prenom:'Quatre'},'https://example.test').status,403);
+assert.equal(call('POST','/api/administration/patients',3,{code:'PAT-004',nom:'Test',prenom:'Quatre'}).status,201);
+assert.equal(call('POST','/api/administration/patients',3,{code:'PAT-004',nom:'Test',prenom:'Quatre'}).status,409);
+const doctor=call('POST','/api/administration/comptes',3,{role:'medecin',nom:'Médecin test',username:'medecin2'});
+assert.equal(doctor.status,201);assert(doctor.data.password.length>=16);
+const doc=db.prepare("SELECT id FROM utilisateurs WHERE username='medecin2'").get();assert.equal(role.get(doc.id).role,'admin');
+const mid=db.prepare('SELECT id FROM medecins WHERE utilisateur_id=?').get(doc.id).id;
+const patient=call('POST','/api/administration/comptes',3,{role:'patient',patient_id:'4',username:'patient004'});
+assert.equal(patient.status,201);assert.equal(call('POST','/api/administration/comptes',3,{role:'patient',patient_id:'4',username:'another'}).status,409);
+assert.equal(call('POST','/api/administration/affectations',3,{medecin_id:mid,patient_id:4,action:'ajouter'}).status,200);
+assert(db.prepare('SELECT 1 FROM medecin_patient WHERE medecin_id=? AND patient_id=4').get(mid));
+assert.equal(call('POST','/api/administration/affectations',3,{medecin_id:mid,patient_id:4,action:'retirer'}).status,200);
+assert(!db.prepare('SELECT 1 FROM medecin_patient WHERE medecin_id=? AND patient_id=4').get(mid));
+assert.equal(call('POST','/api/administration/equipements',3,{patient_id:4,device_id:'holter-004'}).status,201);
+assert.equal(call('POST','/api/administration/equipements',3,{patient_id:1,device_id:'holter-005'}).status,409);
+assert.equal(call('GET',ov,3).data.journal.length,6);
+assert.equal(db.prepare('SELECT COUNT(*) AS n FROM medecin_patient WHERE medecin_id=1').get().n,3);
+console.log('OK : rôles, accès refusés, comptes, affectations, équipements et journal.');
+const env={ENABLE_TEST_EMAIL:'true',SMTP_HOST:'smtp.example.test',SMTP_USER:'sender@example.test',SMTP_PASS:'fake',PATIENT_EMAIL:'inbox@example.test',SMTP_SECURE:'true'};
+const sent=[];const fakeMail={createTransport:()=>({sendMail:async m=>{sent.push(m);return {accepted:[m.to],messageId:'test'};}})};
+const now=new Date().toISOString();
+function make(id,pid,eid,state,provenance,dev){db.prepare('INSERT INTO mesures VALUES (?,?,?,?,?,?,?)').run(id,pid,eid,state===1?45:110,state,now,provenance);db.prepare('INSERT INTO alertes VALUES (?,?,?,?,?)').run(id,pid,id,state,now);return {id,patient_id:pid,equipement_id:eid,device_id:dev,alerte_id:id,etat:state,bpm:state===1?45:110,date:now};}
+(async()=>{
+ const n=createNotifier(db,fakeMail,env);
+ const a=make(1,1,1,1,'prototype_test','device-1'),b=make(2,1,1,2,'prototype_test','device-1'),c=make(3,2,2,2,'fictif','holter-002'),d=make(4,1,1,2,'prototype_test','device-1');
+ await n(a);await n(b);await n(c);await n(d);await n(a);
+ assert.equal(sent.length,2);assert(sent.every(x=>x.to===env.PATIENT_EMAIL&&x.subject.includes('(test)')));
+ assert.equal(db.prepare("SELECT COUNT(*) AS n FROM notifications WHERE statut='envoye'").get().n,2);
+ const off=createNotifier(db,fakeMail,{...env,ENABLE_TEST_EMAIL:'false'});await off(a);assert.equal(sent.length,2);
+ db.exec("UPDATE notifications SET date='2000-01-01T00:00:00.000Z'");
+ const reject=createNotifier(db,{createTransport:()=>({sendMail:async()=>{throw Object.assign(Error('test'),{code:'EAUTH'});}})},env);
+ await reject(d);assert.equal(db.prepare("SELECT statut FROM notifications WHERE mesure_id=4").get().statut,'erreur');
+ console.log('OK : deux types d’alertes, destinataire de test, fictifs exclus, temporisation et échec SMTP enregistré.');
+ // Verify the actual access-scope and ingestion queries from server.js.
+ const source=require('fs').readFileSync(require('path').join(__dirname,'server.js'),'utf8');
+ function serverQuery(name){
+  const found=source.match(new RegExp("const "+name+"=db\\.prepare\\((['\"])(.*?)\\1\\);"));
+  assert(found,'Requête introuvable : '+name);
+  return db.prepare(found[2]);
+ }
+ const own=serverQuery('own'), allowed=serverQuery('allowed'), list=serverQuery('list'), lookup=serverQuery('lookup');
+ const endpoint='/api/administration/patients/statut';
+ assert.equal(call('POST',endpoint,1,{patient_id:1,action:'archiver'}).status,403);
+ assert.equal(call('POST',endpoint,2,{patient_id:1,action:'archiver'}).status,403);
+ assert.equal(call('POST',endpoint,3,{patient_id:1,action:'archiver'},'https://example.test').status,403);
+ assert.equal(call('POST',endpoint,3,{patient_id:999,action:'archiver'}).status,404);
+ assert(own.get(2));assert(allowed.get(1,1));assert(lookup.get('device-1'));
+ assert.equal(call('POST',endpoint,3,{patient_id:1,action:'archiver'}).status,200);
+ assert.equal(call('POST',endpoint,3,{patient_id:1,action:'archiver'}).status,409);
+ assert.equal(role.get(2).role,'inactif');
+ assert(!own.get(2));assert(!allowed.get(1,1));assert(!list.all(1).some(p=>p.id===1));assert(!lookup.get('device-1'));
+ const overview=call('GET',ov,3).data;
+ assert(overview.archives.some(p=>p.id===1));assert(!overview.patients.some(p=>p.id===1));assert(!overview.equipements.some(e=>e.patient_id===1));assert(!overview.affectations.some(a=>a.patient_id===1));assert.equal(overview.comptes.find(c=>c.id===2).role,'Patient archivé');
+ assert.equal(call('POST','/api/administration/affectations',3,{medecin_id:1,patient_id:1,action:'ajouter'}).status,400);
+ assert.equal(call('POST','/api/administration/equipements',3,{patient_id:1,device_id:'holter-099'}).status,400);
+ const saved=make(5,1,1,1,'prototype_test','device-1');
+ await n(saved);assert.equal(sent.length,2);
+ assert.equal(db.prepare('SELECT COUNT(*) AS n FROM mesures WHERE patient_id=1').get().n,4);
+ assert(db.prepare('SELECT 1 FROM medecin_patient WHERE medecin_id=1 AND patient_id=1').get());
+ assert.equal(call('POST',endpoint,3,{patient_id:1,action:'restaurer'}).status,200);
+ assert.equal(call('POST',endpoint,3,{patient_id:1,action:'restaurer'}).status,409);
+ assert.equal(role.get(2).role,'patient');assert(own.get(2));assert(allowed.get(1,1));assert(lookup.get('device-1'));
+ assert.equal(call('GET',ov,3).data.archives.length,0);
+ assert.equal(call('GET',ov,3).data.journal[0].action,'Restauration patient');
+ assert.equal(db.prepare('SELECT COUNT(*) AS n FROM mesures WHERE patient_id=1').get().n,4);
+ console.log('OK : archivage et restauration, contrôle des droits, accès et ingestion suspendus, historiques conservés.');
+ const {configureAccounts}=require('./setup-v16');
+ const fakeBcrypt={hashSync:()=>'<generated hash>'};
+ const changed=configureAccounts(db,fakeBcrypt);
+ assert.equal(changed.status,'renamed');
+ assert.equal(db.prepare("SELECT id,password_hash FROM utilisateurs WHERE username='medecin'").get().id,1);
+ assert.equal(db.prepare("SELECT id,password_hash FROM utilisateurs WHERE username='medecin'").get().password_hash,'hash');
+ assert.equal(db.prepare("SELECT id,password_hash FROM utilisateurs WHERE username='admin'").get().id,3);
+ assert.equal(db.prepare("SELECT id,password_hash FROM utilisateurs WHERE username='admin'").get().password_hash,'hash');
+ assert.equal(configureAccounts(db,fakeBcrypt).status,'existing');
+ assert.equal(db.prepare("SELECT COUNT(*) AS n FROM administrateurs_techniques").get().n,1);
+ db.transaction(()=>{
+  db.exec('DELETE FROM journal_administration WHERE acteur_id=3; DELETE FROM administrateurs_techniques WHERE utilisateur_id=3; DELETE FROM utilisateurs WHERE id=3;');
+  db.prepare("UPDATE utilisateurs SET username='admin' WHERE id=1").run();
+ })();
+ const first=configureAccounts(db,fakeBcrypt);
+ assert.equal(first.status,'created');assert(first.password);
+ assert.equal(role.get(first.adminId).role,'administrateur');
+ assert.equal(role.get(1).role,'admin');
+ assert.equal(configureAccounts(db,fakeBcrypt).status,'existing');
+ console.log('OK : nouveaux identifiants sur une base V15 ou déjà V16, mots de passe et droits conservés, initialisation idempotente.');
+ db.close();
+})().catch(e=>{console.error(e);process.exitCode=1;});

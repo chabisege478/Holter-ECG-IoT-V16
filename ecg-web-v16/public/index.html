@@ -1,0 +1,737 @@
+
+<!DOCTYPE html>
+<html lang="fr">
+
+<head>
+
+    <meta charset="UTF-8">
+
+    <meta name="viewport"
+          content="width=device-width, initial-scale=1.0">
+
+    <title>Holter ECG IoT - V14 | Médecin</title>
+
+    <link rel="stylesheet" href="style.css">
+
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
+    <script src="/socket.io/socket.io.js"></script>
+
+</head>
+
+<body>
+<form method="post" action="/logout" class="logout-bar"><button type="submit">Déconnexion</button></form>
+
+    <!-- =====================================
+         EN-TETE
+         ===================================== -->
+
+    <header>
+
+        <div>
+
+            <h1>Holter ECG IoT</h1>
+
+            <p>
+                Plateforme de surveillance cardiaque expérimentale
+            </p>
+
+            <span class="version">
+                PLATEFORME V14 · FIRMWARE V13
+            </span>
+
+        </div>
+
+        <div id="connexion" class="connexion">
+            Déconnecté
+        </div>
+
+    </header>
+
+    <main>
+
+        <!-- =====================================
+             CONFIGURATION EXPERIMENTALE
+             ===================================== -->
+
+        <section class="configuration">
+
+            <div class="configuration-entete">
+
+                <h2>Configuration expérimentale</h2>
+
+                <span id="mode-experimental">
+                    Mode simulation
+                </span>
+
+            </div>
+
+            <div class="configuration-grille">
+
+                <div>
+                    <span>Seuil inférieur</span>
+                    <strong id="seuil-bas">60 BPM</strong>
+                </div>
+
+                <div>
+                    <span>Seuil supérieur</span>
+                    <strong id="seuil-haut">90 BPM</strong>
+                </div>
+
+                <div>
+                    <span>Transmission</span>
+                    <strong id="intervalle">2 min</strong>
+                </div>
+
+                <div>
+                    <span>Confirmation d'alerte</span>
+                    <strong id="evaluations">5 évaluations</strong>
+                </div>
+
+            </div>
+
+            <p class="configuration-note">
+                Seuils expérimentaux utilisés pour la validation
+                du prototype, sans valeur diagnostique. Une alerte mémorisée peut être reçue après sa détection : les jauges ne représentent pas nécessairement le signal instantané.
+            </p>
+
+        </section>
+
+        <!-- =====================================
+             INDICATEURS PRINCIPAUX
+             ===================================== -->
+
+        <section class="indicateurs">
+
+            <!-- JAUGE BPM -->
+
+            <div class="card jauge-card">
+
+                <h2>Fréquence cardiaque reçue</h2>
+
+                <div class="jauge">
+
+                    <canvas id="bpmGauge"></canvas>
+
+                    <div class="jauge-valeur">
+
+                        <span id="bpm">--</span>
+
+                        <span class="unite">BPM</span>
+
+                    </div>
+
+                </div>
+
+                <div class="legende-jauge">
+
+                    <span class="zone-basse">
+                        &lt; 60
+                    </span>
+
+                    <span class="zone-normale">
+                        60 - 90
+                    </span>
+
+                    <span class="zone-haute">
+                        &gt; 90
+                    </span>
+
+                </div>
+
+                <p id="bpm-jauge-info">
+                    En attente d'une mesure V13
+                </p>
+
+            </div>
+
+            <!-- JAUGE HRV -->
+
+            <div class="card jauge-card">
+
+                <h2>Variabilité cardiaque reçue</h2>
+
+                <div class="jauge">
+
+                    <canvas id="hrvGauge"></canvas>
+
+                    <div class="jauge-valeur">
+
+                        <span id="hrv">--</span>
+
+                        <span class="unite">ms</span>
+
+                    </div>
+
+                </div>
+
+                <p>HRV - RMSSD</p>
+
+                <p class="note-hrv">
+                    Échelle de visualisation non clinique
+                </p>
+
+            </div>
+
+            <!-- STATUT -->
+
+            <div class="card">
+
+                <h2>Statut de la dernière mesure reçue</h2>
+
+                <div id="statut" class="statut">
+                    En attente
+                </div>
+
+                <p id="statut-description">
+                    Aucune mesure disponible
+                </p>
+
+                <p id="version-mesure">
+                    Version : --
+                </p>
+
+            </div>
+
+            <!-- DERNIERE RECEPTION -->
+
+            <div class="card">
+
+                <h2>Dernière réception</h2>
+
+                <div id="date">--</div>
+
+                <p id="configuration-mesure">
+                    Configuration : --
+                </p>
+
+            </div>
+
+        </section>
+
+        <!-- =====================================
+             ALERTES EXPERIMENTALES
+             ===================================== -->
+
+        <section class="alertes-section">
+
+            <h2>Alertes expérimentales - V13</h2>
+
+            <p class="section-description">
+
+                Compteurs des transmissions enregistrées
+                depuis le démarrage de la campagne finale V13. Les anciennes données restent dans l’historique général.
+
+            </p>
+
+            <div class="alertes-grille">
+
+                <div class="card compteur-normal">
+
+                    <h2>Dans les seuils</h2>
+
+                    <div class="valeur"
+                         id="total-normal">
+                        --
+                    </div>
+
+                    <p>60 à 90 BPM</p>
+
+                </div>
+
+                <div class="card compteur-brady">
+
+                    <h2>Bradycardie simulée</h2>
+
+                    <div class="valeur"
+                         id="total-bradycardie">
+                        --
+                    </div>
+
+                    <p>Alerte basse confirmée</p>
+
+                </div>
+
+                <div class="card compteur-tachy">
+
+                    <h2>Tachycardie simulée</h2>
+
+                    <div class="valeur"
+                         id="total-tachycardie">
+                        --
+                    </div>
+
+                    <p>Alerte haute confirmée</p>
+
+                </div>
+
+                <div class="card compteur-surveillance">
+
+                    <h2>Surveillance basse</h2>
+
+                    <div class="valeur"
+                         id="total-surveillance-basse">
+                        --
+                    </div>
+
+                    <p>État reçu : confirmation en attente</p>
+
+                </div>
+
+                <div class="card compteur-surveillance">
+
+                    <h2>Surveillance haute</h2>
+
+                    <div class="valeur"
+                         id="total-surveillance-haute">
+                        --
+                    </div>
+
+                    <p>État reçu : confirmation en attente</p>
+
+                </div>
+
+                <div class="card compteur-invalide">
+
+                    <h2>Signaux invalides</h2>
+
+                    <div class="valeur"
+                         id="total-invalides">
+                        --
+                    </div>
+
+                    <p>Mesures non exploitables</p>
+
+                </div>
+
+            </div>
+
+            <div class="resume-alertes">
+
+                <span>
+                    Transmissions V13 :
+                    <strong id="total-v13">--</strong>
+                </span>
+
+                <span>
+                    Transmissions avec alerte confirmée :
+                    <strong id="total-alertes">--</strong>
+                </span>
+
+                <span>
+                    Surveillances :
+                    <strong id="total-surveillance">--</strong>
+                </span>
+
+            </div>
+
+        </section>
+
+        <!-- =====================================
+             QUALITE RADIO LORAWAN
+             ===================================== -->
+
+        <section class="radio">
+
+            <h2>Qualité de la liaison LoRaWAN</h2>
+
+            <div class="radio-grille">
+
+                <div class="card">
+
+                    <h2>Puissance reçue (RSSI)</h2>
+
+                    <div class="valeur">
+
+                        <span id="rssi">--</span>
+
+                        <span class="unite">dBm</span>
+
+                    </div>
+
+                    <p>
+                        Moyenne historique :
+                        <strong id="rssi-moyen">--</strong>
+                        dBm
+                    </p>
+
+                </div>
+
+                <div class="card">
+
+                    <h2>Rapport signal/bruit (SNR)</h2>
+
+                    <div class="valeur">
+
+                        <span id="snr">--</span>
+
+                        <span class="unite">dB</span>
+
+                    </div>
+
+                    <p>
+                        Moyenne historique :
+                        <strong id="snr-moyen">--</strong>
+                        dB
+                    </p>
+
+                </div>
+
+            </div>
+
+            <p class="radio-info">
+
+                Métadonnées de la dernière transmission
+                LoRaWAN. -- : donnée indisponible.
+
+            </p>
+
+        </section>
+
+        <!-- =====================================
+             STATISTIQUES SQLITE
+             ===================================== -->
+
+        <section class="statistiques">
+
+            <h2>Statistiques générales</h2>
+
+            <p id="stat-info" role="status">
+
+                Chargement des statistiques...
+
+            </p>
+
+            <div class="stat-grille">
+
+                <div class="card">
+
+                    <h2>Total des transmissions</h2>
+
+                    <div class="valeur">
+
+                        <span id="stat-transmissions">--</span>
+
+                    </div>
+
+                </div>
+
+                <div class="card">
+
+                    <h2>Mesures exploitables</h2>
+
+                    <div class="valeur">
+
+                        <span id="stat-total">--</span>
+
+                    </div>
+
+                </div>
+
+                <div class="card">
+
+                    <h2>BPM moyen</h2>
+
+                    <div class="valeur">
+
+                        <span id="stat-bpm-moyen">--</span>
+
+                        <span class="unite">BPM</span>
+
+                    </div>
+
+                </div>
+
+                <div class="card">
+
+                    <h2>BPM minimum</h2>
+
+                    <div class="valeur">
+
+                        <span id="stat-bpm-min">--</span>
+
+                        <span class="unite">BPM</span>
+
+                    </div>
+
+                </div>
+
+                <div class="card">
+
+                    <h2>BPM maximum</h2>
+
+                    <div class="valeur">
+
+                        <span id="stat-bpm-max">--</span>
+
+                        <span class="unite">BPM</span>
+
+                    </div>
+
+                </div>
+
+                <div class="card">
+
+                    <h2>HRV moyenne</h2>
+
+                    <div class="valeur">
+
+                        <span id="stat-hrv-moyenne">--</span>
+
+                        <span class="unite">ms</span>
+
+                    </div>
+
+                </div>
+
+            </div>
+
+        </section>
+
+        <!-- =====================================
+             GRAPHIQUES
+             ===================================== -->
+
+        <section class="graphiques">
+
+            <div class="card graphique">
+
+                <h2>Évolution de la fréquence cardiaque</h2>
+
+                <p class="graphique-description">
+                    Seuils expérimentaux V13 : 60 et 90 BPM
+                </p>
+
+                <div class="chart-container">
+
+                    <canvas id="bpmChart"></canvas>
+
+                </div>
+
+            </div>
+
+            <div class="card graphique">
+
+                <h2>Évolution de la HRV</h2>
+
+                <p class="graphique-description">
+                    Variabilité cardiaque - RMSSD
+                </p>
+
+                <div class="chart-container">
+
+                    <canvas id="hrvChart"></canvas>
+
+                </div>
+
+            </div>
+
+            <div class="card graphique">
+
+                <h2>Évolution du RSSI</h2>
+
+                <p class="graphique-description">
+                    Puissance du signal reçu
+                </p>
+
+                <div class="chart-container">
+
+                    <canvas id="rssiChart"></canvas>
+
+                </div>
+
+            </div>
+
+            <div class="card graphique">
+
+                <h2>Évolution du SNR</h2>
+
+                <p class="graphique-description">
+                    Rapport signal sur bruit
+                </p>
+
+                <div class="chart-container">
+
+                    <canvas id="snrChart"></canvas>
+
+                </div>
+
+            </div>
+
+        </section>
+
+        <!-- =====================================
+             HISTORIQUE DES ALERTES
+             ===================================== -->
+
+        <section class="card historique historique-alertes">
+
+            <div class="historique-entete">
+
+                <div>
+
+                    <h2>Historique des alertes - V13</h2>
+
+                    <p class="historique-description">
+
+                        Transmissions reçues avec alertes confirmées et états de
+                        surveillance expérimentale.
+
+                    </p>
+
+                </div>
+
+            </div>
+
+            <div class="table-container">
+
+                <table>
+
+                    <thead>
+
+                        <tr>
+
+                            <th>Date de réception</th>
+
+                            <th>BPM</th>
+
+                            <th>HRV (ms)</th>
+
+                            <th>Type d'alerte</th>
+
+                            <th>RSSI (dBm)</th>
+
+                            <th>SNR (dB)</th>
+
+                            <th>Version</th>
+
+                        </tr>
+
+                    </thead>
+
+                    <tbody id="historique-alertes">
+
+                        <tr>
+
+                            <td colspan="7">
+
+                                En attente des données V13
+
+                            </td>
+
+                        </tr>
+
+                    </tbody>
+
+                </table>
+
+            </div>
+
+        </section>
+
+        <!-- =====================================
+             HISTORIQUE DES TRANSMISSIONS
+             ===================================== -->
+
+        <section class="card historique">
+
+            <div class="historique-entete">
+
+                <div>
+
+                    <h2>Historique des transmissions</h2>
+
+                    <p class="historique-description">
+
+                        Données enregistrées dans SQLite,
+                        toutes versions confondues.
+
+                    </p>
+
+                </div>
+
+                <a href="/api/export/csv"
+                   class="btn-export"
+                   download>
+
+                    &#8595; Exporter en CSV
+
+                </a>
+
+            </div>
+
+            <div class="table-container">
+
+                <table>
+
+                    <thead>
+
+                        <tr>
+
+                            <th>Date de réception</th>
+
+                            <th>BPM</th>
+
+                            <th>HRV (ms)</th>
+
+                            <th>Statut expérimental</th>
+
+                            <th>RSSI (dBm)</th>
+
+                            <th>SNR (dB)</th>
+
+                            <th>Seuils</th>
+
+                            <th>Version</th>
+
+                        </tr>
+
+                    </thead>
+
+                    <tbody id="historique">
+
+                    </tbody>
+
+                </table>
+
+            </div>
+
+        </section>
+
+    <section class="notification-panel" aria-labelledby="notif-title"><h2 id="notif-title">Historique des notifications</h2><p>Envois SMTP enregistrés · 100 dernières entrées · données simulées</p><div class="notif-grid"><div>Envoyées<strong id="notif-total">—</strong></div><div>Tachycardie<strong id="notif-high">—</strong></div><div>Bradycardie<strong id="notif-low">—</strong></div></div><p id="notif-status" role="status">Chargement…</p><div class="notif-scroll"><table><thead><tr><th>Date locale</th><th>Mesure</th><th>Type</th><th>BPM</th><th>Statut</th></tr></thead><tbody id="notif-rows"></tbody></table></div></section>
+</main>
+
+    <!-- =====================================
+         PIED DE PAGE
+         ===================================== -->
+
+    <footer>
+
+        <p>
+
+            Projet Holter ECG IoT - V14 |
+            Arduino - LoRaWAN - TTN - MQTT -
+            Node.js - SQLite
+
+        </p>
+
+        <p>
+
+            Prototype universitaire non destiné
+            au diagnostic médical.
+
+        </p>
+
+        <p>
+
+            Démonstration avec données simulées.
+
+        </p>
+
+    </footer>
+
+    <script src="script.js"></script>
+
+</body>
+
+</html>
